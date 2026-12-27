@@ -6,47 +6,45 @@ boundaries, fill enclosed areas, style features, and save or export your work as
 GeoJSON—all in a small Vanilla TypeScript app built with Tauri v2 and MapLibre
 GL JS.
 
-[Live demo](https://YOUR-PROJECT.pages.dev) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [License](LICENSE)
+[Live demo](https://gis-editor-xlt.pages.dev/) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [License](LICENSE)
 
-> **Live demo note:** the link above is a placeholder. After deploying to
-> Cloudflare Pages, replace `https://YOUR-PROJECT.pages.dev` with your project's
-> `https://<project-name>.pages.dev` URL (see [Deploying to Cloudflare Pages](#deploying-to-cloudflare-pages)).
+> **Live demo:** <https://gis-editor-xlt.pages.dev/> — the browser build hosted on
+> Cloudflare Pages (see [Deploying to Cloudflare Pages](#deploying-to-cloudflare-pages)).
 
 ## Screenshots
 
-The images below are placeholders in `docs/screenshots/`. Replace them with
-your own screenshots—see [`docs/screenshots/README.md`](docs/screenshots/README.md)
-for the recommended filenames and captions.
+Full-resolution screenshots of GIS Editor in action. See
+[`docs/screenshots/README.md`](docs/screenshots/README.md) for the file list
+and tips on updating them.
 
 ### Main window
 
-![GIS Editor main window](docs/screenshots/main-window.svg)
+![GIS Editor main window](docs/screenshots/main-window.png)
 
-*The editor with the map canvas, tool rail, inspector, and project controls.*
+*The editor on launch: Pan & Select active, the tool rail on the left, and the
+inspector with style defaults and project overview on the right.*
 
 ### Edit Vertices
 
-![Edit Vertices tool](docs/screenshots/edit-vertices.svg)
+![Edit Vertices tool](docs/screenshots/edit-vertices.png)
 
-*Dragging vertices, adding midpoints, and editing object geometry.*
+*Editing a selected polygon with vertex handles and midpoint phantoms; the
+inspector shows its style and a 3,256.10 km² selected-area readout.*
 
 ### Brush selection
 
-![Brush selection](docs/screenshots/brush-selection.svg)
+![Brush selection](docs/screenshots/brush-selection.png)
 
-*Selecting multiple polygons with the brush to edit or simplify them together.*
+*Brush selection touching three polygons (highlighted in amber), with brush
+radius and simplification controls and the combined selected area in the
+inspector.*
 
 ### Bucket Fill
 
-![Bucket Fill](docs/screenshots/bucket-fill.svg)
+![Bucket Fill](docs/screenshots/bucket-fill.png)
 
-*Filling an enclosed area with a new polygon, or recoloring an existing one.*
-
-### Fix adjacency
-
-![Fix adjacency](docs/screenshots/fix-adjacency.svg)
-
-*Aligning near-coincident boundaries between neighboring polygons.*
+*Bucket Fill creating a new red polygon inside an enclosed gap between two blue
+polygons, using the fill color and opacity set in the inspector.*
 
 ## Features
 
@@ -179,7 +177,7 @@ GIS Editor/
 │  ├─ icons/                  # App icons (tracked)
 │  ├─ app-icon.svg            # Source app icon
 │  └─ src/{main.rs,lib.rs}    # Tauri entry point and plugin setup
-├─ docs/screenshots/          # README screenshots (SVG placeholders)
+├─ docs/screenshots/          # README screenshots (PNG) and screenshot guide
 ├─ CONTRIBUTING.md
 ├─ CODE_OF_CONDUCT.md
 └─ LICENSE
@@ -307,8 +305,9 @@ On macOS, `Cmd` works in place of `Ctrl` for the modifier shortcuts.
 
 GIS Editor is a static site after `npm run build`; the production files are in
 `dist/`. Cloudflare Pages hosts it on its free plan and gives you a URL like
-`https://<project-name>.pages.dev`. Vite's default base (`/`) is correct because
-Cloudflare Pages serves the site from the domain root—**do not change
+`https://<project-name>.pages.dev`. The current live site is
+<https://gis-editor-xlt.pages.dev/>. Vite's default base (`/`) is correct
+because Cloudflare Pages serves the site from the domain root—**do not change
 `vite.config.ts` to a custom `base`**.
 
 You need a free [Cloudflare account](https://dash.cloudflare.com/sign-up). If
@@ -329,7 +328,8 @@ Best if your code is on GitHub: every push to `main` redeploys the site.
    click **Begin setup**.
 5. Fill in the build settings:
    - **Project name:** for example `gis-editor` (this becomes
-     `gis-editor.pages.dev`).
+     `gis-editor.pages.dev`). The current live site uses the project name
+     `gis-editor-xlt`, which gives `https://gis-editor-xlt.pages.dev/`.
    - **Production branch:** `main`.
    - **Framework preset:** `None` (or `Vite` if offered—the values below match
      either).
@@ -340,8 +340,9 @@ Best if your code is on GitHub: every push to `main` redeploys the site.
    uses Node 22 for the build (Vite 8 requires a modern Node version).
 7. Click **Save and Deploy**. Wait for the build log to finish; Cloudflare
    prints the `https://<project-name>.pages.dev` URL when it is live.
-8. Open that URL, test the app, and replace `https://YOUR-PROJECT.pages.dev` in
-   this README's **Live demo** link with your real URL.
+8. Open that URL and test the app. If your URL is different from
+   `https://gis-editor-xlt.pages.dev/`, update the **Live demo** link at the top
+   of this README.
 
 ### Method B — Direct upload (no Git connection)
 
@@ -360,14 +361,14 @@ GitHub.
 2. In the [Cloudflare dashboard](https://dash.cloudflare.com/), open
    **Workers & Pages**, select **Create**, and open the **Pages** tab.
 3. Choose **Upload assets** (direct upload).
-4. Enter a **Project name** (for example `gis-editor`), then click **Create
-   project**.
+4. Enter a **Project name** (for example `gis-editor`, or `gis-editor-xlt` to
+   match the current live URL), then click **Create project**.
 5. Drag the entire **`dist`** folder onto the upload area (or use **Select from
    computer** and pick the `dist` folder). Upload all files, then click **Deploy
    site**.
-6. Cloudflare publishes the site at `https://<project-name>.pages.dev`. Replace
-   `https://YOUR-PROJECT.pages.dev` in this README's **Live demo** link with
-   that URL.
+6. Cloudflare publishes the site at `https://<project-name>.pages.dev`. If your
+   URL is different from `https://gis-editor-xlt.pages.dev/`, update the **Live
+   demo** link at the top of this README.
 7. When you change the code later, run `npm run build` again and upload a new
    deployment from the project's **Create deployment** button.
 
@@ -380,9 +381,18 @@ Notes:
 
 ## Publishing to GitHub
 
-The repository is prepared as a local git repository on the `main` branch with
-an initial commit. Nothing has been pushed anywhere yet. To publish it under
-your own GitHub account:
+This project is published as a public GitHub repository:
+[`red-rc/GIS-Editor`](https://github.com/red-rc/GIS-Editor). The local `main`
+branch tracks `origin` (`https://github.com/red-rc/GIS-Editor.git`).
+
+To publish new commits to that repository:
+
+```bash
+git status
+git push
+```
+
+To publish a copy under a different GitHub account:
 
 1. Create a new **empty public repository** on [github.com/new](https://github.com/new):
    - **Repository name:** `gis-editor` (or `GIS-Editor`; this becomes part of
@@ -393,19 +403,17 @@ your own GitHub account:
      first push to be rejected as non-empty.
    - Keep the repository **Public** so Cloudflare Pages and visitors can access
      it.
-2. In the project folder (`GIS Editor`), check the existing commit and add your
-   remote, replacing `<your-username>` and `<repo-name>`:
+2. In the project folder (`GIS Editor`), point `origin` at your repository and
+   push `main` (use `git remote set-url origin <url>` instead of `git remote add`
+   if `origin` already exists):
 
    ```bash
-   git status
-   git log --oneline -1
    git remote add origin https://github.com/<your-username>/<repo-name>.git
    git push -u origin main
    ```
 
-   If for some reason the local repository has no commit yet (for example, git
-   identity was not configured when the folder was prepared), run the full
-   sequence first:
+   If the folder has no local git repository at all (for example after
+   downloading a ZIP), initialize one first:
 
    ```bash
    git init
@@ -420,7 +428,8 @@ your own GitHub account:
    first time you push. Refresh the repository page after the push to confirm
    the files are there.
 4. Optional: in the repository's **About** panel on GitHub, add the description
-   and a website link pointing to your Cloudflare Pages URL.
+   and a website link pointing to your Cloudflare Pages URL
+   (`https://gis-editor-xlt.pages.dev/`).
 
 Pushing is always a manual step—nothing in this project uploads or pushes code
 automatically.
