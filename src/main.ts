@@ -18,7 +18,12 @@ import {
   writeExistingTextFile,
 } from './services/fileService';
 import { parseGeoJSONForImport, parseProject, serializeGeoJSON, serializeProject } from './services/geojson';
-import { computeBounds, findAdjacentFeature, getGeometryKind, type GeometryKind } from './services/geometryOps';
+import {
+  computeBounds,
+  findAdjacentFeature,
+  findFeaturePosition,
+  type GeometryKind,
+} from './services/geometryOps';
 import { mapStore, UNTITLED_PROJECT_NAME, type MapState } from './store/mapStore';
 import { implementedTools, toolCatalog } from './tools';
 import { ToolManager } from './tools/toolManager';
@@ -198,19 +203,17 @@ function updateProjectStatus(state: Readonly<MapState>): void {
 }
 
 function updateInspector(state: Readonly<MapState>): void {
-  let polygons = 0;
-  for (const feature of state.features) {
-    if (getGeometryKind(feature.geometry) === 'polygon') polygons += 1;
-  }
-  const lines = state.features.length - polygons;
+  // Position counters follow the primary selection, matching prev/next navigation targets.
+  const polygons = findFeaturePosition(state.features, state.selectedFeatureId, 'polygon');
+  const lines = findFeaturePosition(state.features, state.selectedFeatureId, 'line');
 
   byId('stat-features').textContent = String(state.features.length);
-  byId('stat-polygons').textContent = String(polygons);
-  byId('stat-lines').textContent = String(lines);
-  byId<HTMLButtonElement>('stat-polygons-prev').disabled = polygons === 0;
-  byId<HTMLButtonElement>('stat-polygons-next').disabled = polygons === 0;
-  byId<HTMLButtonElement>('stat-lines-prev').disabled = lines === 0;
-  byId<HTMLButtonElement>('stat-lines-next').disabled = lines === 0;
+  byId('stat-polygons').textContent = `${polygons.index}/${polygons.total}`;
+  byId('stat-lines').textContent = `${lines.index}/${lines.total}`;
+  byId<HTMLButtonElement>('stat-polygons-prev').disabled = polygons.total === 0;
+  byId<HTMLButtonElement>('stat-polygons-next').disabled = polygons.total === 0;
+  byId<HTMLButtonElement>('stat-lines-prev').disabled = lines.total === 0;
+  byId<HTMLButtonElement>('stat-lines-next').disabled = lines.total === 0;
   byId('selection-empty').hidden = state.selectedFeatureId !== null;
 
   const [lng, lat] = state.camera.center;

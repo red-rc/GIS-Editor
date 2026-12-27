@@ -211,6 +211,34 @@ export function computeBounds(geometries: readonly EditorGeometry[]): Bounds | n
   ];
 }
 
+/** 1-based position of a feature among features of one geometry kind (`index` 0 when absent). */
+export interface FeaturePosition {
+  index: number;
+  total: number;
+}
+
+/** Features of one geometry kind in global feature array order (Multi* classified by kind). */
+function filterFeaturesByKind(features: readonly EditorFeature[], kind: GeometryKind): EditorFeature[] {
+  return features.filter((feature) => getGeometryKind(feature.geometry) === kind);
+}
+
+/**
+ * Position of `currentId` among features of `kind` in global feature array order.
+ * `index` is 1-based, or 0 when currentId is null, missing, or of another kind;
+ * `total` is the number of features of that kind (both 0 when none exist).
+ */
+export function findFeaturePosition(
+  features: readonly EditorFeature[],
+  currentId: string | null,
+  kind: GeometryKind,
+): FeaturePosition {
+  const matching = filterFeaturesByKind(features, kind);
+  const total = matching.length;
+  if (currentId === null) return { index: 0, total };
+  const position = matching.findIndex((feature) => feature.properties.id === currentId);
+  return { index: position + 1, total };
+}
+
 /**
  * Find the previous/next feature of one geometry kind in global feature array order,
  * wrapping around both ends (MultiPolygon counts as a polygon, MultiLineString as a line).
@@ -223,7 +251,7 @@ export function findAdjacentFeature(
   kind: GeometryKind,
   direction: 1 | -1,
 ): EditorFeature | null {
-  const matching = features.filter((feature) => getGeometryKind(feature.geometry) === kind);
+  const matching = filterFeaturesByKind(features, kind);
   const count = matching.length;
   if (count === 0) return null;
   const currentIndex =
