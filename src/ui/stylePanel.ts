@@ -5,7 +5,11 @@ import {
   updateDefaultStyle,
   type FeatureStyleDefaults,
 } from '../services/geojson';
-import { getGeometryKind, totalPolygonAreaKm2 } from '../services/geometryOps';
+import {
+  getGeometryKind,
+  totalLineLengthKm,
+  totalPolygonAreaKm2,
+} from '../services/geometryOps';
 import type { EditorFeature, EditorGeometry, FeatureProps, MapStore } from '../store/mapStore';
 import { createColorPicker, type ColorPickerHandle } from './colorPicker';
 
@@ -25,21 +29,29 @@ function formatNumber(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
 
-const AREA_FORMAT_TWO_DECIMALS = new Intl.NumberFormat('en-US', {
+const METRIC_FORMAT_TWO_DECIMALS = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 
-const AREA_FORMAT_UP_TO_SIX_DECIMALS = new Intl.NumberFormat('en-US', {
+const METRIC_FORMAT_UP_TO_SIX_DECIMALS = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 6,
 });
 
-function formatAreaKm2(valueKm2: number): string {
-  if (!Number.isFinite(valueKm2) || valueKm2 <= 0) return '0 km²';
-  if (valueKm2 >= 0.01) return `${AREA_FORMAT_TWO_DECIMALS.format(valueKm2)} km²`;
-  const small = AREA_FORMAT_UP_TO_SIX_DECIMALS.format(valueKm2);
-  if (small === '0') return '0 km²';
-  return `${small} km²`;
+function formatMetricValue(value: number, unit: string): string {
+  if (!Number.isFinite(value) || value <= 0) return `0 ${unit}`;
+  if (value >= 0.01) return `${METRIC_FORMAT_TWO_DECIMALS.format(value)} ${unit}`;
+  const small = METRIC_FORMAT_UP_TO_SIX_DECIMALS.format(value);
+  if (small === '0') return `0 ${unit}`;
+  return `${small} ${unit}`;
+}
+
+export function formatAreaKm2(valueKm2: number): string {
+  return formatMetricValue(valueKm2, 'km²');
+}
+
+export function formatLengthKm(valueKm: number): string {
+  return formatMetricValue(valueKm, 'km');
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -171,6 +183,19 @@ export function initStylePanel(root: HTMLElement, store: MapStore): void {
   areaRow.append(areaLabel, areaControls);
   const areaNote = makeElement('span', 'area-note', '');
   areaNote.hidden = true;
+
+  const lengthRow = makeElement('div', 'overview-row length-row');
+  lengthRow.hidden = true;
+  const lengthLabel = makeElement('span', 'overview-label', 'Selected length');
+  const lengthControls = makeElement('span', 'length-controls');
+  const lengthValue = makeElement('span', 'overview-value length-value', '');
+  lengthValue.setAttribute('aria-live', 'polite');
+  const lengthUpdate = makeElement('button', 'length-update', 'Update');
+  lengthUpdate.type = 'button';
+  lengthControls.append(lengthValue, lengthUpdate);
+  lengthRow.append(lengthLabel, lengthControls);
+  const lengthNote = makeElement('span', 'length-note', '');
+  lengthNote.hidden = true;
 
   type AreaMode = 'hidden' | 'lines' | 'polygons';
   let areaMode: AreaMode = 'hidden';
@@ -344,6 +369,165 @@ export function initStylePanel(root: HTMLElement, store: MapStore): void {
     startAreaCompute(snapshot.idsKey, snapshot.refs, snapshot.geometries);
   });
 
+  type LengthMode = 'hidden' | 'polygons' | 'lines';
+  let lengthMode: LengthMode = 'hidden';
+  let lengthPolygonCount = 0;
+  let lengthIdsKey = '';
+  let lengthGeometryRefs = new Map<string, EditorGeometry>();
+  let lengthValueKm: number | null = null;
+  let lengthStale = false;
+  let lengthComputing = false;
+  let lengthToken = 0;
+
+  const lineSnapshot = (
+    targets: EditorFeature[],
+  ): {
+    lines: EditorFeature[];
+    idsKey: string;
+    refs: Map<string, EditorGeometry>;
+    geometries: EditorGeometry[];
+    polygonCount: number;
+  } => {
+    const lines = targets.filter((feature) => getGeometryKind(feature.geometry) === 'line');
+    const refs = new Map<string, EditorGeometry>();
+    const geometries: EditorGeometry[] = [];
+    for (const feature of lines) {
+      refs.set(feature.properties.id, feature.geometry);
+      geometries.push(feature.geometry);
+    }
+    return {
+      lines,
+      idsKey: lines.map((feature) => feature.properties.id).join('\u0001'),
+      refs,
+      geometries,
+      polygonCount: targets.length - lines.length,
+    };
+  };
+
+  const renderLength = (): void => {
+    if (lengthMode === 'hidden') {
+      lengthRow.hidden = true;
+      lengthNote.hidden = true;
+      lengthNote.textContent = '';
+      return;
+    }
+    lengthRow.hidden = false;
+    if (lengthMode === 'polygons') {
+      lengthValue.textContent = '—';
+      lengthUpdate.hidden = true;
+      lengthUpdate.disabled = true;
+      lengthNote.hidden = false;
+      lengthNote.textContent = `${lengthPolygonCount} polygon${lengthPolygonCount === 1 ? '' : 's'} selected — polygons have no length`;
+      return;
+    }
+    lengthUpdate.hidden = false;
+    lengthUpdate.disabled = lengthComputing;
+    if (lengthComputing && lengthValueKm === null) {
+      lengthValue.textContent = 'Calculating…';
+    } else if (lengthValueKm !== null) {
+      lengthValue.textContent = formatLengthKm(lengthValueKm);
+    } else {
+      lengthValue.textContent = '—';
+    }
+    if (lengthStale && !lengthComputing) {
+      lengthNote.hidden = false;
+      lengthNote.textContent = 'Changed — press Update to recalculate';
+    } else {
+      lengthNote.hidden = true;
+      lengthNote.textContent = '';
+    }
+  };
+
+  const startLengthCompute = (
+    idsKey: string,
+    refs: Map<string, EditorGeometry>,
+    geometries: EditorGeometry[],
+  ): void => {
+    const token = ++lengthToken;
+    lengthIdsKey = idsKey;
+    lengthGeometryRefs = new Map(refs);
+    lengthStale = false;
+    lengthComputing = true;
+    renderLength();
+    setTimeout(() => {
+      if (token !== lengthToken) return;
+      void (async () => {
+        let total = 0;
+        try {
+          total = await totalLineLengthKm(geometries);
+        } catch {
+          if (token !== lengthToken) return;
+          lengthComputing = false;
+          renderLength();
+          return;
+        }
+        if (token !== lengthToken) return;
+        const latest = lineSnapshot(selectedTargets());
+        if (
+          latest.lines.length === 0 ||
+          latest.idsKey !== lengthIdsKey ||
+          !refsEqual(latest.refs, lengthGeometryRefs)
+        ) {
+          lengthComputing = false;
+          lengthStale = true;
+          renderLength();
+          return;
+        }
+        lengthValueKm = total;
+        lengthStale = false;
+        lengthComputing = false;
+        renderLength();
+      })();
+    }, 0);
+  };
+
+  const syncLength = (): void => {
+    const targets = selectedTargets();
+    if (targets.length === 0) {
+      lengthToken += 1;
+      lengthMode = 'hidden';
+      lengthPolygonCount = 0;
+      lengthIdsKey = '';
+      lengthGeometryRefs = new Map();
+      lengthValueKm = null;
+      lengthStale = false;
+      lengthComputing = false;
+      renderLength();
+      return;
+    }
+    const snapshot = lineSnapshot(targets);
+    if (snapshot.lines.length === 0) {
+      lengthToken += 1;
+      lengthMode = 'polygons';
+      lengthPolygonCount = snapshot.polygonCount;
+      lengthIdsKey = '';
+      lengthGeometryRefs = new Map();
+      lengthValueKm = null;
+      lengthStale = false;
+      lengthComputing = false;
+      renderLength();
+      return;
+    }
+    lengthMode = 'lines';
+    lengthPolygonCount = snapshot.polygonCount;
+    if (snapshot.idsKey !== lengthIdsKey) {
+      lengthValueKm = null;
+      startLengthCompute(snapshot.idsKey, snapshot.refs, snapshot.geometries);
+      return;
+    }
+    if (!refsEqual(snapshot.refs, lengthGeometryRefs)) {
+      lengthStale = true;
+    }
+    renderLength();
+  };
+
+  lengthUpdate.addEventListener('click', () => {
+    if (lengthComputing) return;
+    const snapshot = lineSnapshot(selectedTargets());
+    if (snapshot.lines.length === 0) return;
+    startLengthCompute(snapshot.idsKey, snapshot.refs, snapshot.geometries);
+  });
+
   const updateTargets = (computePatch: (feature: EditorFeature) => StylePatch | null): void => {
     const state = store.getState();
     const targets = selectedTargets();
@@ -421,7 +605,7 @@ export function initStylePanel(root: HTMLElement, store: MapStore): void {
   fillGroup.append(fillPicker.element, fillOpacity.row, noFill.row);
 
   controls.append(strokeGroup, fillGroup);
-  root.append(heading, modeRow, controls, areaRow, areaNote);
+  root.append(heading, modeRow, controls, areaRow, areaNote, lengthRow, lengthNote);
 
   const rememberedWidth = new Map<string, number>();
   const rememberedOpacity = new Map<string, number>();
@@ -608,6 +792,7 @@ export function initStylePanel(root: HTMLElement, store: MapStore): void {
     noFill.row.classList.toggle('is-disabled', !fillApplicable);
 
     syncArea();
+    syncLength();
   }
 
   refreshStylePanelHook = sync;

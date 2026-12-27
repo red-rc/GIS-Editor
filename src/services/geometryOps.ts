@@ -4,6 +4,7 @@ import {
   booleanIntersects,
   booleanPointInPolygon,
   featureCollection,
+  length,
   lineIntersect,
   pointOnFeature,
   polygonize,
@@ -14,6 +15,7 @@ import type {
   FeatureCollection,
   Geometry,
   LineString,
+  MultiLineString,
   MultiPolygon,
   Point,
   Polygon,
@@ -160,6 +162,41 @@ export async function totalPolygonAreaKm2(geometries: readonly EditorGeometry[])
     if (getGeometryKind(geometry) === 'polygon') total += polygonAreaKm2(geometry);
     processed += 1;
     if (processed % AREA_COMPUTE_YIELD_EVERY === 0 && processed < geometries.length) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+  }
+  return total;
+}
+
+/** Geodesic length of one line geometry in kilometers (MultiLineString parts summed); polygons contribute 0. */
+export function lineLengthKm(geometry: EditorGeometry): number {
+  if (getGeometryKind(geometry) !== 'line') return 0;
+  try {
+    const feature: Feature<LineString | MultiLineString> = {
+      type: 'Feature',
+      properties: {},
+      geometry: geometry as LineString | MultiLineString,
+    };
+    const kilometers = length(feature, { units: 'kilometers' });
+    if (!Number.isFinite(kilometers) || kilometers <= 0) return 0;
+    return kilometers;
+  } catch {
+    return 0;
+  }
+}
+
+const LINE_COMPUTE_YIELD_EVERY = 25;
+
+/** Sum geodesic line lengths in km; yields to the event loop between batches of features. */
+export async function totalLineLengthKm(geometries: readonly EditorGeometry[]): Promise<number> {
+  let total = 0;
+  let processed = 0;
+  for (const geometry of geometries) {
+    if (getGeometryKind(geometry) === 'line') total += lineLengthKm(geometry);
+    processed += 1;
+    if (processed % LINE_COMPUTE_YIELD_EVERY === 0 && processed < geometries.length) {
       await new Promise<void>((resolve) => {
         setTimeout(resolve, 0);
       });
