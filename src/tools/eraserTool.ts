@@ -1,6 +1,6 @@
 import { STATIC_FEATURE_HIT_LAYERS } from '../map/featureLayerIds';
 import type { Tool, ToolContext } from './types';
-import { findFeatureAt, hoverOutlineFeature, screenPointOf, setMapCursor } from './toolUtils';
+import { findFeatureAtWithPriority, hoverOutlineFeature, screenPointOf, setMapCursor } from './toolUtils';
 
 const HIT_TOLERANCE_PX = 8;
 
@@ -42,7 +42,7 @@ export function createEraserTool(): Tool {
     },
 
     onMouseMove(event, context) {
-      const feature = findFeatureAt(
+      const feature = findFeatureAtWithPriority(
         context.map,
         context.store.getState().features,
         screenPointOf(event),
@@ -64,7 +64,7 @@ export function createEraserTool(): Tool {
 
     onClick(event, context) {
       if (event.originalEvent.button !== 0) return;
-      const feature = findFeatureAt(
+      const feature = findFeatureAtWithPriority(
         context.map,
         context.store.getState().features,
         screenPointOf(event),

@@ -1,4 +1,5 @@
 import { bucketTool } from './bucketTool';
+import { colorPickerTool } from './colorPickerTool';
 import { drawTool } from './drawTool';
 import { editTool } from './editTool';
 import { eraserTool } from './eraserTool';
@@ -8,7 +9,7 @@ import { panTool } from './panTool';
 import type { Tool, ToolDefinition } from './types';
 
 /**
- * Toolbar catalog. Stage 5 implements Pan, Draw, Freehand, Eraser, Edit, Cut, and Bucket.
+ * Toolbar catalog. Stage 5 implements Pan, Draw, Freehand, Eraser, Edit, Cut, Bucket, and Color Picker.
  */
 export const toolCatalog: readonly ToolDefinition[] = [
   panTool.definition,
@@ -18,6 +19,7 @@ export const toolCatalog: readonly ToolDefinition[] = [
   editTool.definition,
   cutTool.definition,
   bucketTool.definition,
+  colorPickerTool.definition,
 ];
 
 export const implementedTools: readonly Tool[] = [
@@ -28,4 +30,5 @@ export const implementedTools: readonly Tool[] = [
   editTool,
   cutTool,
   bucketTool,
+  colorPickerTool,
 ];

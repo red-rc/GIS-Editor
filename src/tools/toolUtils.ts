@@ -208,45 +208,97 @@ function projectRing(map: MapLibreMap, ring: readonly (readonly number[])[]): Sc
   return projected;
 }
 
-function polygonHit(
+/** How a screen point hits a feature: on visible ink ('stroke') or inside/zero-width edge ('fill'). */
+export type FeatureHitKind = 'stroke' | 'fill';
+
+function classifyPolygonHit(
   map: MapLibreMap,
   rings: readonly (readonly (readonly number[])[])[],
   point: ScreenPoint,
   tolerance: number,
-): boolean {
+  hasStroke: boolean,
+): FeatureHitKind | null {
   const projectedRings: ScreenPoint[][] = [];
   for (const ring of rings) {
     const projected = projectRing(map, ring);
     if (projected.length > 0) projectedRings.push(projected);
   }
   const exterior = projectedRings[0];
-  if (!exterior) return false;
+  if (!exterior) return null;
 
   for (const ring of projectedRings) {
-    if (polylineBoundaryHit(ring, point, tolerance)) return true;
+    if (polylineBoundaryHit(ring, point, tolerance)) {
+      // A zero-width boundary is not visible ink; treat it as a fill hit so bucket
+      // polygons stay clickable while real lines keep priority on stroke hits.
+      return hasStroke ? 'stroke' : 'fill';
+    }
   }
-  if (!pointInRing(point, exterior)) return false;
+  if (!pointInRing(point, exterior)) return null;
   for (let i = 1; i < projectedRings.length; i += 1) {
     const hole = projectedRings[i];
-    if (hole && pointInRing(point, hole)) return false;
+    if (hole && pointInRing(point, hole)) return null;
   }
-  return true;
+  return 'fill';
 }
 
-function featureHit(map: MapLibreMap, feature: EditorFeature, point: ScreenPoint, tolerance: number): boolean {
+function classifyFeatureHit(
+  map: MapLibreMap,
+  feature: EditorFeature,
+  point: ScreenPoint,
+  tolerance: number,
+): FeatureHitKind | null {
   const geometry = feature.geometry;
   switch (geometry.type) {
     case 'LineString':
-      return polylineBoundaryHit(projectRing(map, geometry.coordinates), point, tolerance);
+      return polylineBoundaryHit(projectRing(map, geometry.coordinates), point, tolerance) ? 'stroke' : null;
     case 'MultiLineString':
-      return geometry.coordinates.some((line) => polylineBoundaryHit(projectRing(map, line), point, tolerance));
+      return geometry.coordinates.some((line) => polylineBoundaryHit(projectRing(map, line), point, tolerance))
+        ? 'stroke'
+        : null;
     case 'Polygon':
-      return polygonHit(map, geometry.coordinates, point, tolerance);
-    case 'MultiPolygon':
-      return geometry.coordinates.some((polygon) => polygonHit(map, polygon, point, tolerance));
+      return classifyPolygonHit(
+        map,
+        geometry.coordinates,
+        point,
+        tolerance,
+        feature.properties.strokeWidth > 0,
+      );
+    case 'MultiPolygon': {
+      let kind: FeatureHitKind | null = null;
+      for (const polygon of geometry.coordinates) {
+        const polygonKind = classifyPolygonHit(
+          map,
+          polygon,
+          point,
+          tolerance,
+          feature.properties.strokeWidth > 0,
+        );
+        if (polygonKind === 'stroke') return 'stroke';
+        if (polygonKind !== null) kind = polygonKind;
+      }
+      return kind;
+    }
     default:
-      return false;
+      return null;
   }
+}
+
+function featureHit(map: MapLibreMap, feature: EditorFeature, point: ScreenPoint, tolerance: number): boolean {
+  return classifyFeatureHit(map, feature, point, tolerance) !== null;
+}
+
+/**
+ * Classify how `lngLat` hits `feature` within `tolerancePx` screen pixels.
+ * Line features hit as 'stroke'; polygon boundaries hit as 'stroke' when stroked,
+ * and as 'fill' when strokeWidth is 0; polygon interiors always hit as 'fill'.
+ */
+export function featureHitKind(
+  feature: EditorFeature,
+  lngLat: LngLatTuple,
+  tolerancePx: number,
+  map: MapLibreMap,
+): FeatureHitKind | null {
+  return classifyFeatureHit(map, feature, projectPoint(map, lngLat), tolerancePx);
 }
 
 /** Index lookup cached per immutable store features array (invalidated on any edit). */
@@ -348,6 +400,149 @@ export function findFeatureAt(
     if (feature && featureHit(map, feature, point, tolerancePx)) return feature;
   }
   return null;
+}
+
+function collectPriorityHits(
+  map: MapLibreMap,
+  features: readonly EditorFeature[],
+  descendingIndices: readonly number[],
+  point: ScreenPoint,
+  tolerancePx: number,
+): EditorFeature[] {
+  const strokes: EditorFeature[] = [];
+  const fills: EditorFeature[] = [];
+  // Indices arrive topmost-first so each class keeps reverse store order.
+  for (const index of descendingIndices) {
+    const feature = features[index];
+    if (!feature) continue;
+    const kind = classifyFeatureHit(map, feature, point, tolerancePx);
+    if (kind === 'stroke') strokes.push(feature);
+    else if (kind === 'fill') fills.push(feature);
+  }
+  if (strokes.length === 0) return fills;
+  if (fills.length === 0) return strokes;
+  return [...strokes, ...fills];
+}
+
+/**
+ * All store features under the screen point within `tolerancePx`, ordered for
+ * hit-test priority: visible strokes first, then fills; topmost (last-in-store)
+ * first within each class. Uses the same rendered candidate narrowing as findFeatureAt.
+ */
+export function findFeaturesAtPriority(
+  map: MapLibreMap,
+  features: readonly EditorFeature[],
+  point: ScreenPoint,
+  tolerancePx: number,
+  candidateLayerIds?: readonly string[],
+): EditorFeature[] {
+  if (candidateLayerIds && candidateLayerIds.length > 0) {
+    const candidateIds = renderedCandidateIds(map, point, tolerancePx, candidateLayerIds);
+    if (candidateIds === null) {
+      // Static layers are not rendered yet, so fall through to the exact full scan below.
+    } else if (candidateIds.size === 0) {
+      return [];
+    } else {
+      const indexById = featureIndexById(features);
+      const orderedIndices: number[] = [];
+      for (const id of candidateIds) {
+        const index = indexById.get(id);
+        if (index !== undefined) orderedIndices.push(index);
+      }
+      orderedIndices.sort((a, b) => b - a);
+      return collectPriorityHits(map, features, orderedIndices, point, tolerancePx);
+    }
+  }
+
+  const allIndices: number[] = [];
+  for (let i = features.length - 1; i >= 0; i -= 1) allIndices.push(i);
+  return collectPriorityHits(map, features, allIndices, point, tolerancePx);
+}
+
+/** Top priority-preferring feature under the screen point (strokes before fills, topmost first). */
+export function findFeatureAtWithPriority(
+  map: MapLibreMap,
+  features: readonly EditorFeature[],
+  point: ScreenPoint,
+  tolerancePx: number,
+  candidateLayerIds?: readonly string[],
+): EditorFeature | null {
+  return findFeaturesAtPriority(map, features, point, tolerancePx, candidateLayerIds)[0] ?? null;
+}
+
+/** Next overlapping feature in priority order, wrapping around; first when `currentId` is absent. */
+export function nextCyclicFeature(
+  ordered: readonly EditorFeature[],
+  currentId: string | null,
+): EditorFeature | null {
+  if (ordered.length === 0) return null;
+  if (currentId === null) return ordered[0] ?? null;
+  const index = ordered.findIndex((feature) => feature.properties.id === currentId);
+  if (index < 0) return ordered[0] ?? null;
+  return ordered[(index + 1) % ordered.length] ?? null;
+}
+
+export type VertexAnchorSeed =
+  | { mode: 'continue'; points: LngLatTuple[] }
+  | { mode: 'new'; points: [LngLatTuple] };
+
+/**
+ * Decide how drawing starts from an existing vertex:
+ * - Endpoint of an open LineString continues that same feature (seeded from its far
+ *   endpoint so points[0] is always the closure target).
+ * - Interior vertices, closed lines, MultiLineStrings, and any polygon vertex start a
+ *   new draft anchored at the exact stored coordinate.
+ */
+export function buildVertexAnchorSeed(feature: EditorFeature, coordinate: LngLatTuple): VertexAnchorSeed {
+  const anchor: LngLatTuple = [coordinate[0], coordinate[1]];
+  const geometry = feature.geometry;
+  if (geometry.type === 'LineString' && geometry.coordinates.length >= 2) {
+    const coords = geometry.coordinates;
+    const first = coords[0];
+    const last = coords[coords.length - 1];
+    const closed =
+      first !== undefined && last !== undefined && first[0] === last[0] && first[1] === last[1];
+    if (!closed && first && last) {
+      const isFirst = first[0] === anchor[0] && first[1] === anchor[1];
+      const isLast = last[0] === anchor[0] && last[1] === anchor[1];
+      if (isFirst || isLast) {
+        const ordered: LngLatTuple[] = [];
+        for (const item of coords) ordered.push([item[0] ?? 0, item[1] ?? 0]);
+        if (isFirst) ordered.reverse();
+        return { mode: 'continue', points: ordered };
+      }
+    }
+  }
+  return { mode: 'new', points: [anchor] };
+}
+
+/** Count distinct [lng, lat] tuples using exact coordinate equality. */
+export function countDistinctCoords(points: readonly LngLatTuple[]): number {
+  const seen = new Set<string>();
+  for (const point of points) seen.add(`${point[0]},${point[1]}`);
+  return seen.size;
+}
+
+export interface SampledFeatureColor {
+  channel: 'stroke' | 'fill';
+  color: string;
+}
+
+/**
+ * Visible ink color of a feature for the eyedropper. Lines sample stroke; polygons
+ * sample fill unless the fill is fully hidden and a stroke is visible, in which case
+ * they sample stroke. Widths/opacity are never affected.
+ */
+export function sampleFeatureColor(feature: EditorFeature): SampledFeatureColor {
+  const geometry = feature.geometry;
+  const properties = feature.properties;
+  if (geometry.type === 'Polygon' || geometry.type === 'MultiPolygon') {
+    if (properties.fillOpacity === 0 && properties.strokeWidth > 0) {
+      return { channel: 'stroke', color: properties.stroke };
+    }
+    return { channel: 'fill', color: properties.fill };
+  }
+  return { channel: 'stroke', color: properties.stroke };
 }
 
 /* -------------------------------------------------------------------------- */

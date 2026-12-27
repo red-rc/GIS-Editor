@@ -24,7 +24,9 @@ import {
   brushCircleIntersectsGeometry,
   distancePx,
   eventLngLat,
-  findFeatureAt,
+  findFeatureAtWithPriority,
+  findFeaturesAtPriority,
+  nextCyclicFeature,
   previewLineFeature,
   projectPoint,
   projectionCameraKey,
@@ -253,6 +255,10 @@ function sameHover(a: HoverState, b: HoverState): boolean {
 
 function isSelectionToggleModifier(event: { originalEvent: MouseEvent }): boolean {
   return event.originalEvent.ctrlKey || event.originalEvent.metaKey;
+}
+
+function isAltModifier(event: { originalEvent: MouseEvent }): boolean {
+  return event.originalEvent.altKey;
 }
 
 function openRingFromPositions(coords: readonly (readonly number[])[]): LngLatTuple[] {
@@ -1782,7 +1788,7 @@ export function createEditTool(): Tool {
 
   const toggleBrushClick = (context: ToolContext, screen: ScreenPoint, removeOnly: boolean): void => {
     const state = context.store.getState();
-    const hit = findFeatureAt(
+    const hit = findFeatureAtWithPriority(
       context.map,
       state.features,
       screen,
@@ -2387,7 +2393,7 @@ export function createEditTool(): Tool {
       id: 'edit',
       label: 'Edit Vertices',
       description:
-        'Click a polygon or line to edit its vertices. Drag vertices or objects; right-click for object actions. Ctrl+click adds or removes features from the selection.',
+        'Click a polygon or line to edit its vertices. Drag vertices or objects; right-click for object actions. Ctrl+click toggles features in the selection. Alt+click cycles overlapping features.',
       icon: 'edit',
       shortcut: 'E',
       available: true,
@@ -2539,7 +2545,7 @@ export function createEditTool(): Tool {
         disableDragPan(context);
         attachWindowMouseUp();
         const state = context.store.getState();
-        const hit = findFeatureAt(
+        const hit = findFeatureAtWithPriority(
           context.map,
           state.features,
           pointer.screen,
@@ -2547,6 +2553,33 @@ export function createEditTool(): Tool {
           ALL_FEATURE_HIT_LAYERS,
         );
         if (hit) toggleFeatureSelectionByModifier(context, hit.properties.id);
+        return;
+      }
+
+      if (isAltModifier(event)) {
+        // Mirror the Ctrl branch: suppress pan/drag for the whole Alt press, even with no hit,
+        // so an empty Alt click neither pans nor falls through to empty-drag deselection.
+        if (modifierPress) endModifierPress(context);
+        modifierPress = true;
+        disableDragPan(context);
+        attachWindowMouseUp();
+        const state = context.store.getState();
+        const ordered = findFeaturesAtPriority(
+          context.map,
+          state.features,
+          pointer.screen,
+          FEATURE_HIT_PX,
+          ALL_FEATURE_HIT_LAYERS,
+        );
+        if (ordered.length === 0) return;
+        const next = nextCyclicFeature(ordered, state.selectedFeatureId) ?? ordered[0];
+        if (next) {
+          selectFeature(context, next);
+          if (ordered.length > 1) {
+            const position = ordered.indexOf(next) + 1;
+            context.notify(`Overlapping feature ${position} of ${ordered.length}.`, 'info');
+          }
+        }
         return;
       }
 
@@ -2567,7 +2600,7 @@ export function createEditTool(): Tool {
       }
 
       const features = context.store.getState().features;
-      const hit = findFeatureAt(
+      const hit = findFeatureAtWithPriority(
         context.map,
         features,
         pointer.screen,
@@ -2742,7 +2775,7 @@ export function createEditTool(): Tool {
       }
 
       const features = context.store.getState().features;
-      let target = findFeatureAt(context.map, features, point, FEATURE_HIT_PX, ALL_FEATURE_HIT_LAYERS);
+      let target = findFeatureAtWithPriority(context.map, features, point, FEATURE_HIT_PX, ALL_FEATURE_HIT_LAYERS);
       if (!target && work && selectedId && currentFeature) {
         const grid = ensureActiveGrid(context);
         if (grid?.phantoms.query(point, PHANTOM_HIT_PX)) target = currentFeature;

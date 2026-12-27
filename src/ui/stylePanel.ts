@@ -14,6 +14,13 @@ type StylePatch = Partial<Pick<FeatureProps, 'stroke' | 'strokeWidth' | 'fill' |
 const DEFAULTS_POLYGON_KEY = 'defaults:polygon';
 const DEFAULTS_LINE_KEY = 'defaults:line';
 
+let refreshStylePanelHook: (() => void) | null = null;
+
+/** Re-sync the Appearance panel from current store/default state (used after external style updates). */
+export function refreshStylePanel(): void {
+  refreshStylePanelHook?.();
+}
+
 function formatNumber(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
@@ -603,6 +610,7 @@ export function initStylePanel(root: HTMLElement, store: MapStore): void {
     syncArea();
   }
 
+  refreshStylePanelHook = sync;
   store.subscribe(sync);
   sync();
 }

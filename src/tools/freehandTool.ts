@@ -1,6 +1,9 @@
+import { findNearestVertexFeature } from './spatialIndex';
 import type { Tool, ToolContext } from './types';
 import {
   allocateFeatureId,
+  buildVertexAnchorSeed,
+  countDistinctCoords,
   createStyledFeature,
   distancePx,
   eventLngLat,
@@ -23,13 +26,31 @@ export function createFreehandTool(): Tool {
   let drawing = false;
   let points: LngLatTuple[] = [];
   let draftId: string | null = null;
+  /** Source line being continued as a same-feature update (null for brand-new strokes). */
+  let continuationSourceId: string | null = null;
+  /** Seeded vertex count; Backspace-less drafts treat it as the no-new-points floor. */
+  let continuationBaseCount = 0;
   let startMarkerState: StartMarkerState = 'none';
+  let hoverAnchorKey: string | null = null;
   let restoreDragPan = false;
   let restoreDoubleClickZoom = false;
   let activeContext: ToolContext | null = null;
 
   const updateActiveFeature = (context: ToolContext): void => {
-    if (points.length < 2 || draftId === null) {
+    if (points.length < 2) {
+      context.overlay.setActiveFeature(null);
+      return;
+    }
+    if (continuationSourceId !== null) {
+      const source = context.store
+        .getState()
+        .features.find((feature) => feature.properties.id === continuationSourceId);
+      context.overlay.setActiveFeature(
+        source ? { ...source, geometry: lineGeometry(points) } : null,
+      );
+      return;
+    }
+    if (draftId === null) {
       context.overlay.setActiveFeature(null);
       return;
     }
@@ -59,28 +80,86 @@ export function createFreehandTool(): Tool {
     drawing = false;
     points = [];
     draftId = null;
+    continuationSourceId = null;
+    continuationBaseCount = 0;
     startMarkerState = 'none';
+    hoverAnchorKey = null;
     context.overlay.setActiveFeature(null);
     context.overlay.setCursorOverlay([]);
     setMapCursor(context.map, 'crosshair');
+  };
+
+  const updateIdleAnchorHover = (context: ToolContext, cursor: ScreenPoint): void => {
+    const anchor = findNearestVertexFeature(
+      context.map,
+      context.store.getState().features,
+      cursor,
+      CLOSE_RADIUS_PX,
+    );
+    const key = anchor ? `${anchor.featureId}|${anchor.coordinate[0]}|${anchor.coordinate[1]}` : null;
+    if (key === hoverAnchorKey) return;
+    hoverAnchorKey = key;
+    if (anchor) {
+      context.overlay.setCursorOverlay([vertexFeature(anchor.coordinate, { snapped: true, first: true })]);
+      setMapCursor(context.map, 'pointer');
+    } else {
+      context.overlay.setCursorOverlay([]);
+      setMapCursor(context.map, 'crosshair');
+    }
   };
 
   const finishStroke = (context: ToolContext, releasePoint: ScreenPoint | null): void => {
     if (!drawing) return;
     drawing = false;
 
+    // No new points were added after starting on an existing vertex: discard silently.
+    if (points.length <= continuationBaseCount) {
+      resetStroke(context);
+      return;
+    }
+
     const startPoint = points[0];
     const startScreen = startPoint ? projectPoint(context.map, startPoint) : null;
     const canClose =
-      points.length >= 3 &&
       startScreen !== null &&
       releasePoint !== null &&
-      distancePx(releasePoint, startScreen) <= CLOSE_RADIUS_PX;
+      distancePx(releasePoint, startScreen) <= CLOSE_RADIUS_PX &&
+      countDistinctCoords(points) >= 3;
 
     if (canClose) {
-      const id = draftId ?? allocateFeatureId(context.store);
-      context.store.addFeatures([createStyledFeature(id, polygonGeometry(points))]);
-    } else if (points.length >= 2) {
+      const geometry = polygonGeometry(points);
+      if (continuationSourceId !== null) {
+        const features = context.store.getState().features;
+        const source = features.find((feature) => feature.properties.id === continuationSourceId);
+        if (source) {
+          const next = features.map((feature) =>
+            feature === source ? { ...feature, geometry } : feature,
+          );
+          context.store.setFeatures(next);
+        }
+      } else {
+        const id = draftId ?? allocateFeatureId(context.store);
+        context.store.addFeatures([createStyledFeature(id, geometry)]);
+      }
+      resetStroke(context);
+      return;
+    }
+
+    if (continuationSourceId !== null) {
+      const features = context.store.getState().features;
+      const source = features.find((feature) => feature.properties.id === continuationSourceId);
+      if (source) {
+        const geometry = lineGeometry(points);
+        const next = features.map((feature) =>
+          feature === source ? { ...feature, geometry } : feature,
+        );
+        context.store.setFeatures(next);
+      }
+      resetStroke(context);
+      return;
+    }
+
+    if (points.length >= 2) {
       const id = draftId ?? allocateFeatureId(context.store);
       context.store.addFeatures([createStyledFeature(id, lineGeometry(points))]);
     } else {
@@ -103,7 +182,7 @@ export function createFreehandTool(): Tool {
       id: 'freehand',
       label: 'Freehand Draw',
       description:
-        'Drag to draw. Release near the start to close a polygon; release elsewhere to save a line.',
+        'Drag to draw, or start dragging on an existing vertex to continue from it. Release near the start to close a polygon; release elsewhere to save a line.',
       icon: 'freehand',
       shortcut: 'F',
       available: true,
@@ -114,7 +193,10 @@ export function createFreehandTool(): Tool {
       drawing = false;
       points = [];
       draftId = null;
+      continuationSourceId = null;
+      continuationBaseCount = 0;
       startMarkerState = 'none';
+      hoverAnchorKey = null;
       context.overlay.setActiveFeature(null);
       context.overlay.setCursorOverlay([]);
       setMapCursor(context.map, 'crosshair');
@@ -144,8 +226,39 @@ export function createFreehandTool(): Tool {
     onMouseDown(event, context) {
       if (event.originalEvent.button !== 0) return;
       if (drawing) finishStroke(context, null);
-      points = [eventLngLat(event)];
-      draftId = allocateFeatureId(context.store);
+      const cursor = screenPointOf(event);
+      points = [];
+      draftId = null;
+      continuationSourceId = null;
+      continuationBaseCount = 0;
+      hoverAnchorKey = null;
+
+      const anchor = findNearestVertexFeature(
+        context.map,
+        context.store.getState().features,
+        cursor,
+        CLOSE_RADIUS_PX,
+      );
+      if (anchor) {
+        const source = context.store
+          .getState()
+          .features.find((feature) => feature.properties.id === anchor.featureId);
+        if (source) {
+          const seed = buildVertexAnchorSeed(source, anchor.coordinate);
+          points = seed.points;
+          continuationBaseCount = seed.points.length;
+          if (seed.mode === 'continue') {
+            continuationSourceId = source.properties.id;
+          } else {
+            draftId = allocateFeatureId(context.store);
+          }
+        }
+      }
+
+      if (points.length === 0) {
+        points = [eventLngLat(event)];
+        draftId = allocateFeatureId(context.store);
+      }
       drawing = true;
       startMarkerState = 'none';
       context.overlay.setActiveFeature(null);
@@ -153,7 +266,10 @@ export function createFreehandTool(): Tool {
     },
 
     onMouseMove(event, context) {
-      if (!drawing) return;
+      if (!drawing) {
+        updateIdleAnchorHover(context, screenPointOf(event));
+        return;
+      }
       if ((event.originalEvent.buttons & 1) === 0) {
         // Left button was already released (outside the canvas), so finish gracefully.
         finishStroke(context, screenPointOf(event));

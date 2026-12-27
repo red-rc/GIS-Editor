@@ -14,6 +14,16 @@ interface IndexedVertex {
   lat: number;
   featureId: string;
   order: number;
+  partIndex: number;
+  vertexIndex: number;
+}
+
+/** Nearest stored vertex of any feature, with enough identity to continue/extend it. */
+export interface VertexAnchorHit {
+  featureId: string;
+  coordinate: [number, number];
+  partIndex: number;
+  vertexIndex: number;
 }
 
 interface VertexIndex {
@@ -33,15 +43,19 @@ function latToWorldY(lat: number): number {
   return 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI);
 }
 
-function forEachGeometryVertex(geometry: EditorGeometry, callback: (lng: number, lat: number) => void): void {
-  const visitLine = (coords: readonly (readonly number[])[]): void => {
-    for (const coordinate of coords) {
+type VertexVisitor = (lng: number, lat: number, partIndex: number, vertexIndex: number) => void;
+
+function forEachGeometryVertex(geometry: EditorGeometry, callback: VertexVisitor): void {
+  const visitLine = (coords: readonly (readonly number[])[], partIndex: number): void => {
+    for (let i = 0; i < coords.length; i += 1) {
+      const coordinate = coords[i];
+      if (!coordinate) continue;
       const lng = coordinate[0];
       const lat = coordinate[1];
-      if (typeof lng === 'number' && typeof lat === 'number') callback(lng, lat);
+      if (typeof lng === 'number' && typeof lat === 'number') callback(lng, lat, partIndex, i);
     }
   };
-  const visitRing = (coords: readonly (readonly number[])[]): void => {
+  const visitRing = (coords: readonly (readonly number[])[], partIndex: number): void => {
     const length = coords.length;
     const first = coords[0];
     const last = coords[length - 1];
@@ -53,22 +67,33 @@ function forEachGeometryVertex(geometry: EditorGeometry, callback: (lng: number,
       if (!coordinate) continue;
       const lng = coordinate[0];
       const lat = coordinate[1];
-      if (typeof lng === 'number' && typeof lat === 'number') callback(lng, lat);
+      if (typeof lng === 'number' && typeof lat === 'number') callback(lng, lat, partIndex, i);
     }
   };
   switch (geometry.type) {
     case 'LineString':
-      visitLine(geometry.coordinates);
+      visitLine(geometry.coordinates, 0);
       break;
     case 'MultiLineString':
-      for (const line of geometry.coordinates) visitLine(line);
+      for (let partIndex = 0; partIndex < geometry.coordinates.length; partIndex += 1) {
+        const line = geometry.coordinates[partIndex];
+        if (line) visitLine(line, partIndex);
+      }
       break;
     case 'Polygon':
-      for (const ring of geometry.coordinates) visitRing(ring);
+      for (let ringIndex = 0; ringIndex < geometry.coordinates.length; ringIndex += 1) {
+        const ring = geometry.coordinates[ringIndex];
+        if (ring) visitRing(ring, ringIndex);
+      }
       break;
     case 'MultiPolygon':
-      for (const polygon of geometry.coordinates) {
-        for (const ring of polygon) visitRing(ring);
+      for (let partIndex = 0; partIndex < geometry.coordinates.length; partIndex += 1) {
+        const polygon = geometry.coordinates[partIndex];
+        if (!polygon) continue;
+        for (let ringIndex = 0; ringIndex < polygon.length; ringIndex += 1) {
+          const ring = polygon[ringIndex];
+          if (ring) visitRing(ring, partIndex);
+        }
       }
       break;
   }
@@ -79,7 +104,7 @@ function buildVertexIndex(features: readonly EditorFeature[]): VertexIndex {
   let order = 0;
   for (const feature of features) {
     const featureId = feature.properties.id;
-    forEachGeometryVertex(feature.geometry, (lng, lat) => {
+    forEachGeometryVertex(feature.geometry, (lng, lat, partIndex, vertexIndex) => {
       const x = lngToWorldX(lng);
       const y = latToWorldY(lat);
       const column = Math.min(COLUMN_COUNT - 1, Math.max(0, Math.floor(x * COLUMN_COUNT)));
@@ -88,7 +113,7 @@ function buildVertexIndex(features: readonly EditorFeature[]): VertexIndex {
         bucket = [];
         columns.set(column, bucket);
       }
-      bucket.push({ x, y, lng, lat, featureId, order });
+      bucket.push({ x, y, lng, lat, featureId, order, partIndex, vertexIndex });
       order += 1;
     });
   }
@@ -145,13 +170,13 @@ function screenBoxToWorldBounds(map: MapLibreMap, point: ScreenPoint, radiusPx: 
  * are visited via the spatial index; the returned coordinates are the exact stored
  * [lng, lat] numbers (no rounding).
  */
-export function findNearestVertex(
+export function findNearestVertexFeature(
   map: MapLibreMap,
   features: readonly EditorFeature[],
   point: ScreenPoint,
   radiusPx: number,
   excludeFeatureId: string | null = null,
-): LngLatTuple | null {
+): VertexAnchorHit | null {
   const index = getVertexIndex(features);
   const bounds = screenBoxToWorldBounds(map, point, radiusPx);
   const startColumn = Math.min(COLUMN_COUNT - 1, Math.max(0, Math.floor(bounds.minX * COLUMN_COUNT)));
@@ -194,7 +219,28 @@ export function findNearestVertex(
     }
   }
 
-  return best ? [best.lng, best.lat] : null;
+  if (!best) return null;
+  return {
+    featureId: best.featureId,
+    coordinate: [best.lng, best.lat],
+    partIndex: best.partIndex,
+    vertexIndex: best.vertexIndex,
+  };
+}
+
+/**
+ * Find the nearest distinct vertex of any feature except `excludeFeatureId` within
+ * `radiusPx` screen pixels of `point`, returning only its exact stored coordinate.
+ */
+export function findNearestVertex(
+  map: MapLibreMap,
+  features: readonly EditorFeature[],
+  point: ScreenPoint,
+  radiusPx: number,
+  excludeFeatureId: string | null = null,
+): LngLatTuple | null {
+  const hit = findNearestVertexFeature(map, features, point, radiusPx, excludeFeatureId);
+  return hit ? hit.coordinate : null;
 }
 
 interface IndexedFeatureBounds {

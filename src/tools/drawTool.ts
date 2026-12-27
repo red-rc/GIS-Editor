@@ -1,8 +1,10 @@
 import type { Map as MapLibreMap } from 'maplibre-gl';
+import { findNearestVertexFeature } from './spatialIndex';
 import type { OverlayFeature, Tool, ToolContext } from './types';
 import {
   SNAP_RADIUS_PX,
   allocateFeatureId,
+  buildVertexAnchorSeed,
   createStyledFeature,
   distancePx,
   eventLngLat,
@@ -26,28 +28,100 @@ interface CursorSnapshot {
   lngLat: LngLatTuple;
 }
 
+/** Collect up to `limit` distinct [lng, lat] tuples, starting with `initial`. */
+function collectDistinctCoords(
+  points: readonly LngLatTuple[],
+  start: number,
+  limit: number,
+  initial: readonly LngLatTuple[] = [],
+): LngLatTuple[] {
+  const found: LngLatTuple[] = [];
+  const add = (point: LngLatTuple): void => {
+    if (found.length >= limit) return;
+    for (const existing of found) {
+      if (existing[0] === point[0] && existing[1] === point[1]) return;
+    }
+    found.push(point);
+  };
+  for (const point of initial) add(point);
+  for (let i = start; i < points.length && found.length < limit; i += 1) {
+    const point = points[i];
+    if (point) add(point);
+  }
+  return found;
+}
+
 export function createDrawTool(): Tool {
   let points: LngLatTuple[] = [];
   let draftId: string | null = null;
-  let snapIndex: number | null = null;
+  /** Source line being continued as a same-feature update (null for brand-new drafts). */
+  let continuationSourceId: string | null = null;
+  /** Seeded vertex count; Backspace floor and no-new-points finish detection. */
+  let continuationBaseCount = 0;
+  /** Up to 3 distinct coordinates sampled from the seed once, so closure gating stays O(1). */
+  let seedDistinctCoords: LngLatTuple[] = [];
   let lastCursor: CursorSnapshot | null = null;
+  let hoverAnchorKey: string | null = null;
   let suppressClicksUntil = 0;
   let suppressClickPoint: ScreenPoint | null = null;
   let restoreDoubleClickZoom = false;
 
+  const isContinuation = (): boolean => continuationSourceId !== null && continuationBaseCount > 1;
+
+  /**
+   * Snap scan over draft vertices. Continuation drafts only inspect the closure target
+   * (index 0), the current tip and newly added vertices, so huge seeded lines stay O(1)
+   * per mousemove. Normal and anchored-new drafts scan every draft vertex as before.
+   */
   const findSnapIndex = (map: MapLibreMap, cursor: ScreenPoint): number | null => {
     let bestIndex: number | null = null;
     let bestDistance = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < points.length; i += 1) {
-      const point = points[i];
-      if (!point) continue;
+    const consider = (index: number): void => {
+      const point = points[index];
+      if (!point) return;
       const distance = distancePx(cursor, projectPoint(map, point));
       if (distance <= SNAP_RADIUS_PX && distance < bestDistance) {
         bestDistance = distance;
-        bestIndex = i;
+        bestIndex = index;
       }
+    };
+    if (!isContinuation()) {
+      for (let i = 0; i < points.length; i += 1) consider(i);
+      return bestIndex;
+    }
+    consider(0);
+    if (points.length <= continuationBaseCount) {
+      consider(points.length - 1);
+    } else {
+      for (let i = continuationBaseCount; i < points.length; i += 1) consider(i);
     }
     return bestIndex;
+  };
+
+  /** Vertex handle indices: all draft points, or first/tip/new points for continuations. */
+  const overlayVertexIndices = (): number[] => {
+    const length = points.length;
+    if (length === 0) return [];
+    if (!isContinuation()) {
+      const all: number[] = [];
+      for (let i = 0; i < length; i += 1) all.push(i);
+      return all;
+    }
+    const indices: number[] = [0];
+    if (length <= continuationBaseCount) {
+      const tip = length - 1;
+      if (tip !== 0) indices.push(tip);
+    } else {
+      for (let i = continuationBaseCount; i < length; i += 1) indices.push(i);
+    }
+    return indices;
+  };
+
+  /** True when the draft has at least 3 distinct coordinates (bounded for continuations). */
+  const hasThreeDistinctCoords = (): boolean => {
+    if (seedDistinctCoords.length >= 3) return true;
+    const found = collectDistinctCoords(points, continuationBaseCount, 3, seedDistinctCoords);
+    return found.length >= 3;
   };
 
   const shouldSuppressClick = (point: ScreenPoint): boolean => {
@@ -56,7 +130,20 @@ export function createDrawTool(): Tool {
   };
 
   const updateActiveFeature = (context: ToolContext): void => {
-    if (points.length < 2 || draftId === null) {
+    if (points.length < 2) {
+      context.overlay.setActiveFeature(null);
+      return;
+    }
+    if (continuationSourceId !== null) {
+      const source = context.store
+        .getState()
+        .features.find((feature) => feature.properties.id === continuationSourceId);
+      context.overlay.setActiveFeature(
+        source ? { ...source, geometry: lineGeometry(points) } : null,
+      );
+      return;
+    }
+    if (draftId === null) {
       context.overlay.setActiveFeature(null);
       return;
     }
@@ -65,17 +152,15 @@ export function createDrawTool(): Tool {
 
   const renderOverlay = (context: ToolContext, cursor: CursorSnapshot): void => {
     if (points.length === 0) {
-      snapIndex = null;
       context.overlay.setCursorOverlay([]);
       setMapCursor(context.map, 'crosshair');
       return;
     }
 
     const index = findSnapIndex(context.map, cursor.point);
-    snapIndex = index;
     const features: OverlayFeature[] = [];
 
-    for (let i = 0; i < points.length; i += 1) {
+    for (const i of overlayVertexIndices()) {
       const point = points[i];
       if (!point) continue;
       features.push(vertexFeature(point, { snapped: i === index, first: i === 0 }));
@@ -92,20 +177,88 @@ export function createDrawTool(): Tool {
     }
 
     context.overlay.setCursorOverlay(features);
-    setMapCursor(context.map, index === 0 && points.length >= 3 ? 'pointer' : 'crosshair');
+    const closable = index === 0 && points.length >= 3 && hasThreeDistinctCoords();
+    setMapCursor(context.map, closable ? 'pointer' : 'crosshair');
   };
 
   const clearDraft = (context: ToolContext): void => {
     points = [];
     draftId = null;
-    snapIndex = null;
+    continuationSourceId = null;
+    continuationBaseCount = 0;
+    seedDistinctCoords = [];
     lastCursor = null;
+    hoverAnchorKey = null;
     context.overlay.setActiveFeature(null);
     context.overlay.setCursorOverlay([]);
     setMapCursor(context.map, 'crosshair');
   };
 
+  const updateIdleAnchorHover = (context: ToolContext, cursor: CursorSnapshot): void => {
+    const anchor = findNearestVertexFeature(
+      context.map,
+      context.store.getState().features,
+      cursor.point,
+      SNAP_RADIUS_PX,
+    );
+    const key = anchor ? `${anchor.featureId}|${anchor.coordinate[0]}|${anchor.coordinate[1]}` : null;
+    if (key === hoverAnchorKey) return;
+    hoverAnchorKey = key;
+    if (anchor) {
+      context.overlay.setCursorOverlay([vertexFeature(anchor.coordinate, { snapped: true, first: true })]);
+      setMapCursor(context.map, 'pointer');
+    } else {
+      context.overlay.setCursorOverlay([]);
+      setMapCursor(context.map, 'crosshair');
+    }
+  };
+
+  /** Replace the source line with a closed polygon in place (same id/style/order, one commit). */
+  const commitClose = (context: ToolContext, cursor: CursorSnapshot): void => {
+    const geometry = polygonGeometry(points);
+    if (continuationSourceId !== null) {
+      const features = context.store.getState().features;
+      const source = features.find((feature) => feature.properties.id === continuationSourceId);
+      if (source) {
+        const next = features.map((feature) =>
+          feature === source ? { ...feature, geometry } : feature,
+        );
+        context.store.setFeatures(next);
+      }
+    } else {
+      const id = draftId ?? allocateFeatureId(context.store);
+      context.store.addFeatures([createStyledFeature(id, geometry)]);
+    }
+    clearDraft(context);
+    suppressClicksUntil = performance.now() + IGNORE_AFTER_CLOSE_MS;
+    suppressClickPoint = cursor.point;
+  };
+
   const finishLine = (context: ToolContext): void => {
+    if (points.length === 0) {
+      context.notify('A line needs at least 2 vertices.', 'info');
+      clearDraft(context);
+      return;
+    }
+    // Seeded drafts with zero new vertices (continued line or anchored new draft) are
+    // dropped silently: Enter/Esc/double-click must not commit an unchanged geometry.
+    if (points.length <= continuationBaseCount) {
+      clearDraft(context);
+      return;
+    }
+    if (continuationSourceId !== null) {
+      const features = context.store.getState().features;
+      const source = features.find((feature) => feature.properties.id === continuationSourceId);
+      if (source) {
+        const geometry = lineGeometry(points);
+        const next = features.map((feature) =>
+          feature === source ? { ...feature, geometry } : feature,
+        );
+        context.store.setFeatures(next);
+      }
+      clearDraft(context);
+      return;
+    }
     if (points.length < 2) {
       context.notify('A line needs at least 2 vertices.', 'info');
       clearDraft(context);
@@ -122,7 +275,7 @@ export function createDrawTool(): Tool {
       id: 'draw',
       label: 'Draw Polygon / Line',
       description:
-        'Click to add vertices. Click the first vertex to close a polygon; Enter, Esc, or double-click finishes a line.',
+        'Click to add vertices, or click an existing vertex to continue from it. Click the first vertex to close a polygon; Enter, Esc, or double-click finishes a line.',
       icon: 'polygon',
       shortcut: 'P',
       available: true,
@@ -131,8 +284,11 @@ export function createDrawTool(): Tool {
     onActivate(context) {
       points = [];
       draftId = null;
-      snapIndex = null;
+      continuationSourceId = null;
+      continuationBaseCount = 0;
+      seedDistinctCoords = [];
       lastCursor = null;
+      hoverAnchorKey = null;
       suppressClicksUntil = 0;
       suppressClickPoint = null;
       context.overlay.setActiveFeature(null);
@@ -158,11 +314,7 @@ export function createDrawTool(): Tool {
       const cursor = { point: screenPointOf(event), lngLat: eventLngLat(event) };
       lastCursor = cursor;
       if (points.length === 0) {
-        if (snapIndex !== null) {
-          snapIndex = null;
-          context.overlay.setCursorOverlay([]);
-          setMapCursor(context.map, 'crosshair');
-        }
+        updateIdleAnchorHover(context, cursor);
         return;
       }
       renderOverlay(context, cursor);
@@ -174,21 +326,43 @@ export function createDrawTool(): Tool {
       const cursor = { point: screenPointOf(event), lngLat: eventLngLat(event) };
       if (shouldSuppressClick(cursor.point)) return;
       lastCursor = cursor;
+
+      if (points.length === 0) {
+        const anchor = findNearestVertexFeature(
+          context.map,
+          context.store.getState().features,
+          cursor.point,
+          SNAP_RADIUS_PX,
+        );
+        if (anchor) {
+          const source = context.store
+            .getState()
+            .features.find((feature) => feature.properties.id === anchor.featureId);
+          if (source) {
+            const seed = buildVertexAnchorSeed(source, anchor.coordinate);
+            points = seed.points;
+            continuationBaseCount = seed.points.length;
+            seedDistinctCoords = collectDistinctCoords(seed.points, 0, 3);
+            continuationSourceId = seed.mode === 'continue' ? source.properties.id : null;
+            draftId = seed.mode === 'continue' ? null : allocateFeatureId(context.store);
+            hoverAnchorKey = null;
+            updateActiveFeature(context);
+            renderOverlay(context, cursor);
+            return;
+          }
+        }
+      }
+
       const index = findSnapIndex(context.map, cursor.point);
 
       if (index !== null) {
-        // First vertex closes the ring; with fewer than 3 placed vertices it cannot be a polygon.
-        if (index === 0 && points.length > 1) {
-          if (points.length < 3) {
+        // First seeded/placed vertex is the closure target; it must also have 3 distinct coordinates.
+        if (index === 0) {
+          if (points.length < 3 || !hasThreeDistinctCoords()) {
             context.notify('A polygon needs at least 3 vertices.', 'info');
             return;
           }
-          const id = draftId ?? allocateFeatureId(context.store);
-          const feature = createStyledFeature(id, polygonGeometry(points));
-          context.store.addFeatures([feature]);
-          clearDraft(context);
-          suppressClicksUntil = performance.now() + IGNORE_AFTER_CLOSE_MS;
-          suppressClickPoint = cursor.point;
+          commitClose(context, cursor);
           return;
         }
         // Any other existing vertex is a snap target only: never duplicate it and never close
@@ -217,6 +391,8 @@ export function createDrawTool(): Tool {
       }
       if (event.key === 'Backspace') {
         if (points.length === 0) return false;
+        // Seeded vertices form the floor: Backspace never removes them.
+        if (points.length <= continuationBaseCount) return true;
         points.pop();
         if (points.length === 0) {
           clearDraft(context);
@@ -226,7 +402,9 @@ export function createDrawTool(): Tool {
         if (lastCursor) {
           renderOverlay(context, lastCursor);
         } else {
-          context.overlay.setCursorOverlay(points.map((point, index) => vertexFeature(point, { first: index === 0 })));
+          context.overlay.setCursorOverlay(
+            overlayVertexIndices().map((index) => vertexFeature(points[index] ?? [0, 0], { first: index === 0 })),
+          );
           setMapCursor(context.map, 'crosshair');
         }
         return true;

@@ -55,6 +55,11 @@ function render(): void {
   if (opacityOutput) opacityOutput.textContent = `${percent}%`;
 }
 
+/** Re-render the Bucket Fill controls from current state (used after external style updates). */
+export function refreshBucketBar(): void {
+  render();
+}
+
 /** Build and wire the Bucket Fill settings panel. State persists across hide/show. */
 export function initBucketBar(root: HTMLElement): void {
   root.replaceChildren();
