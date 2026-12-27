@@ -18,7 +18,7 @@ import type {
   Point,
   Polygon,
 } from 'geojson';
-import type { EditorGeometry } from '../store/mapStore';
+import type { EditorFeature, EditorGeometry } from '../store/mapStore';
 
 export type GeometryKind = 'polygon' | 'line';
 export type Bounds = [[number, number], [number, number]];
@@ -209,6 +209,29 @@ export function computeBounds(geometries: readonly EditorGeometry[]): Bounds | n
     [minLng, minLat],
     [maxLng, maxLat],
   ];
+}
+
+/**
+ * Find the previous/next feature of one geometry kind in global feature array order,
+ * wrapping around both ends (MultiPolygon counts as a polygon, MultiLineString as a line).
+ * Returns null when no feature of that kind exists. A missing, null, or other-kind
+ * currentId starts from the first feature for direction 1 and the last for direction -1.
+ */
+export function findAdjacentFeature(
+  features: readonly EditorFeature[],
+  currentId: string | null,
+  kind: GeometryKind,
+  direction: 1 | -1,
+): EditorFeature | null {
+  const matching = features.filter((feature) => getGeometryKind(feature.geometry) === kind);
+  const count = matching.length;
+  if (count === 0) return null;
+  const currentIndex =
+    currentId === null ? -1 : matching.findIndex((feature) => feature.properties.id === currentId);
+  if (currentIndex === -1) {
+    return (direction === 1 ? matching[0] : matching[count - 1]) ?? null;
+  }
+  return matching[(currentIndex + direction + count) % count] ?? null;
 }
 
 /* -------------------------------------------------------------------------- */

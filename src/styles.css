@@ -725,13 +725,14 @@ button {
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Polygons/Lines tiles also hold prev/next buttons; Features needs less room. */
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
   gap: 6px;
   margin: 0;
 }
 
 .stat {
-  padding: 8px 8px 7px;
+  padding: 8px 6px 7px;
   background: #f8fafc;
   border: 1px solid #e7edf4;
   border-radius: 8px;
@@ -744,12 +745,50 @@ button {
 }
 
 .stat dd {
+  display: inline-block;
   margin: 2px 0 0;
   color: var(--ink);
   font-size: 18px;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   line-height: 1.1;
+  vertical-align: middle;
+}
+
+.stat-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: middle;
+}
+
+.stat-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  color: var(--ink-soft);
+  cursor: pointer;
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+}
+
+.stat-nav-btn .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.stat-nav-btn:hover:not(:disabled) {
+  color: var(--accent-strong);
+  border-color: var(--accent);
+}
+
+.stat-nav-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .overview-row {
@@ -1295,6 +1334,7 @@ button {
 .menu-trigger:focus-visible,
 .top-action:focus-visible,
 .tool-btn:focus-visible,
+.stat-nav-btn:focus-visible,
 .menu-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

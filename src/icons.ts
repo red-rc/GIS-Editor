@@ -6,6 +6,8 @@ const ICONS: Record<string, string> = {
   brand:
     '<path d="M3 6.5 8.5 4l7 2.6L21 4v13.5L15.5 20l-7-2.6L3 20V6.5Z"/><path d="M8.5 4v13.4"/><path d="M15.5 6.6V20"/>',
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  'chevron-left': '<path d="m15 6-6 6 6 6"/>',
+  'chevron-right': '<path d="m9 6 6 6-6 6"/>',
   'new-project':
     '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="M12 12v6"/><path d="M9 15h6"/>',
   'open-folder':

@@ -18,7 +18,7 @@ import {
   writeExistingTextFile,
 } from './services/fileService';
 import { parseGeoJSONForImport, parseProject, serializeGeoJSON, serializeProject } from './services/geojson';
-import { computeBounds, getGeometryKind } from './services/geometryOps';
+import { computeBounds, findAdjacentFeature, getGeometryKind, type GeometryKind } from './services/geometryOps';
 import { mapStore, UNTITLED_PROJECT_NAME, type MapState } from './store/mapStore';
 import { implementedTools, toolCatalog } from './tools';
 import { ToolManager } from './tools/toolManager';
@@ -202,14 +202,62 @@ function updateInspector(state: Readonly<MapState>): void {
   for (const feature of state.features) {
     if (getGeometryKind(feature.geometry) === 'polygon') polygons += 1;
   }
+  const lines = state.features.length - polygons;
 
   byId('stat-features').textContent = String(state.features.length);
   byId('stat-polygons').textContent = String(polygons);
-  byId('stat-lines').textContent = String(state.features.length - polygons);
+  byId('stat-lines').textContent = String(lines);
+  byId<HTMLButtonElement>('stat-polygons-prev').disabled = polygons === 0;
+  byId<HTMLButtonElement>('stat-polygons-next').disabled = polygons === 0;
+  byId<HTMLButtonElement>('stat-lines-prev').disabled = lines === 0;
+  byId<HTMLButtonElement>('stat-lines-next').disabled = lines === 0;
   byId('selection-empty').hidden = state.selectedFeatureId !== null;
 
   const [lng, lat] = state.camera.center;
   byId('stat-camera').textContent = `${lng.toFixed(2)}, ${lat.toFixed(2)} · z${state.camera.zoom.toFixed(1)}`;
+}
+
+/** Select the adjacent feature of one kind, center it, and collapse any multi-selection. */
+function navigateToAdjacentFeature(kind: GeometryKind, direction: 1 | -1): void {
+  const state = mapStore.getState();
+  const adjacent = findAdjacentFeature(state.features, state.selectedFeatureId, kind, direction);
+  if (!adjacent) return;
+
+  // Cancel any uncommitted draft/drag first so it cannot overwrite the new selection.
+  toolManager.cancelActiveDraft();
+
+  // Re-read after cancelling: the cancelled tool may have restored or replaced features.
+  const fresh = mapStore.getState();
+  const target =
+    fresh.features.find((feature) => feature.properties.id === adjacent.properties.id) ?? null;
+  if (!target) return;
+
+  mapStore.setSelectedFeatureId(target.id);
+  mapStore.setSelectedFeatureIds([target.id]);
+  mapView.setActiveFeature(target);
+  mapView.setMultiSelection([]);
+
+  const bounds = computeBounds([target.geometry]);
+  if (bounds) mapView.focusBounds(bounds);
+}
+
+function bindStatNavigation(): void {
+  const bindings: readonly [string, GeometryKind, 1 | -1][] = [
+    ['stat-polygons-prev', 'polygon', -1],
+    ['stat-polygons-next', 'polygon', 1],
+    ['stat-lines-prev', 'line', -1],
+    ['stat-lines-next', 'line', 1],
+  ];
+  for (const [id, kind, direction] of bindings) {
+    const button = byId<HTMLButtonElement>(id);
+    button.addEventListener('click', (event) => {
+      navigateToAdjacentFeature(kind, direction);
+      // Pointer clicks leave focus on the button on some platforms, which would make the
+      // Delete shortcut treat the keypress as button activation. Keyboard activation
+      // (detail === 0) keeps focus so Enter/Space can keep cycling.
+      if (event.detail > 0) button.blur();
+    });
+  }
 }
 
 function syncChrome(state: Readonly<MapState>): void {
@@ -561,6 +609,7 @@ document.addEventListener('keydown', (event) => {
 
 buildToolbar();
 updateHistoryUi();
+bindStatNavigation();
 toolManager.onChange(updateActiveToolUi);
 toolManager.activate('pan');
 syncChrome(mapStore.getState());
