@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M14 21 26 16l12 5 12-6v27l-12 6-12-5-12 6V21Z' fill='none' stroke='%23fff' stroke-width='3.5' stroke-linejoin='round'/%3E%3Ccircle cx='40' cy='26' r='5' fill='%23fb923c'/%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="Lightweight desktop GIS vector map editor for creating, importing, styling, and exporting GeoJSON on an OpenStreetMap basemap."
+    />
+    <title>GIS Editor</title>
+  </head>
+  <body>
+    <div id="app" class="app">
+      <div id="map" class="map" role="application" aria-label="Interactive map"></div>
+
+      <header class="topbar" role="banner">
+        <div class="brand" aria-label="GIS Editor">
+          <span class="brand-mark" data-icon="brand" data-icon-size="18"></span>
+          <span class="brand-name">GIS Editor</span>
+        </div>
+
+        <nav class="menubar" aria-label="Project and data actions">
+          <div class="menu" id="project-menu">
+            <button
+              type="button"
+              class="menu-trigger"
+              id="project-menu-button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="project-menu-list"
+              data-tooltip="Project and file actions"
+            >
+              <span>Project</span>
+              <span class="icon-slot" data-icon="chevron-down" data-icon-size="14"></span>
+            </button>
+
+            <div class="menu-popover" id="project-menu-list" role="menu" aria-labelledby="project-menu-button" hidden>
+              <button type="button" class="menu-item" role="menuitem" data-action="new-project">
+                <span class="menu-item-icon" data-icon="new-project"></span>
+                <span class="menu-item-label">New Project</span>
+                <span class="menu-item-hint">Clears map</span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" data-action="open-project">
+                <span class="menu-item-icon" data-icon="open-folder"></span>
+                <span class="menu-item-label">Open Project…</span>
+                <span class="menu-item-hint">Ctrl+O</span>
+              </button>
+              <div class="menu-separator" role="separator"></div>
+              <button type="button" class="menu-item" role="menuitem" data-action="save-project">
+                <span class="menu-item-icon" data-icon="save"></span>
+                <span class="menu-item-label">Save Project</span>
+                <span class="menu-item-hint">Ctrl+S</span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" data-action="save-project-as">
+                <span class="menu-item-icon" data-icon="save-as"></span>
+                <span class="menu-item-label">Save Project As…</span>
+                <span class="menu-item-hint">Ctrl+Shift+S</span>
+              </button>
+            </div>
+          </div>
+
+          <span class="topbar-divider" aria-hidden="true"></span>
+
+          <div class="data-actions" role="group" aria-label="Import and export">
+            <span class="data-actions-label" aria-hidden="true">Data</span>
+            <button
+              type="button"
+              class="top-action"
+              id="import-geojson"
+              data-tooltip="Import GeoJSON · merge polygons and lines into the current map"
+            >
+              <span class="action-icon" data-icon="import" data-icon-size="17"></span>
+              <span>Import GeoJSON</span>
+            </button>
+            <button
+              type="button"
+              class="top-action"
+              id="export-geojson"
+              data-tooltip="Export GeoJSON · save features and styles as a FeatureCollection"
+            >
+              <span class="action-icon" data-icon="export" data-icon-size="17"></span>
+              <span>Export GeoJSON</span>
+            </button>
+          </div>
+        </nav>
+
+        <div class="project-status" id="project-status" data-state="new" title="Project status">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="status-file" id="status-file">Untitled project</span>
+          <span class="status-detail" id="status-detail">New project</span>
+        </div>
+      </header>
+
+      <aside class="toolbar" id="toolbar" role="toolbar" aria-label="Map tools" aria-orientation="vertical"></aside>
+
+      <aside class="inspector" id="inspector" aria-label="Inspector">
+        <div class="inspector-header">
+          <div class="inspector-title-wrap">
+            <span class="inspector-title-icon" data-icon="sliders" data-icon-size="17"></span>
+            <h2 class="inspector-title">Inspector</h2>
+          </div>
+        </div>
+
+        <div class="inspector-body">
+          <section class="selection-empty" id="selection-empty" aria-label="Feature selection">
+            <span class="selection-empty-icon" data-icon="cursor" data-icon-size="18"></span>
+            <p class="selection-empty-title">Nothing selected</p>
+            <p class="selection-empty-text">Feature styles and properties will appear here.</p>
+          </section>
+
+          <section class="panel-section style-section" id="style-section" aria-label="Feature style"></section>
+
+          <section class="panel-section brush-section" id="brush-section" aria-label="Brush selection" hidden></section>
+
+          <section class="panel-section bucket-section" id="bucket-section" aria-label="Bucket fill" hidden></section>
+
+          <section class="panel-section" aria-labelledby="overview-heading">
+            <h3 class="panel-heading" id="overview-heading">Project overview</h3>
+            <dl class="stat-grid">
+              <div class="stat">
+                <dt>Features</dt>
+                <dd id="stat-features">0</dd>
+              </div>
+              <div class="stat">
+                <dt>Polygons</dt>
+                <dd id="stat-polygons">0</dd>
+              </div>
+              <div class="stat">
+                <dt>Lines</dt>
+                <dd id="stat-lines">0</dd>
+              </div>
+            </dl>
+            <div class="overview-row">
+              <span class="overview-label">Basemap</span>
+              <span class="overview-value">OpenStreetMap</span>
+            </div>
+            <div class="overview-row">
+              <span class="overview-label">Camera</span>
+              <span class="overview-value" id="stat-camera">0.00, 22.00 · z1.8</span>
+            </div>
+          </section>
+
+          <section class="panel-section" aria-labelledby="tool-heading">
+            <h3 class="panel-heading" id="tool-heading">Active tool</h3>
+            <div class="active-tool" id="active-tool">
+              <span class="active-tool-icon" id="active-tool-icon" data-icon="hand" data-icon-size="17"></span>
+              <div class="active-tool-copy">
+                <p class="active-tool-name" id="active-tool-name">Pan &amp; Select</p>
+                <p class="active-tool-hint" id="active-tool-hint">Drag to move the map. Scroll to zoom.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <footer class="inspector-footer">
+          <span class="inspector-footer-dot" aria-hidden="true"></span>
+          <span>More editing tools coming soon</span>
+        </footer>
+      </aside>
+
+      <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

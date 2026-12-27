@@ -1,0 +1,29 @@
+{
+  "name": "gis-editor",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Lightweight desktop GIS vector map editor built with Tauri v2, Vanilla TypeScript, Vite, and MapLibre GL JS.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "typecheck": "tsc",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
+    "@turf/simplify": "^7.5.1",
+    "@turf/turf": "^7.5.1",
+    "maplibre-gl": "^6.23.1",
+    "mapshaper": "^0.8.32"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/geojson": "^7946.0.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

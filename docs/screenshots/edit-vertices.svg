@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+  <title id="title">Screenshot placeholder — Edit Vertices</title>
+  <desc id="desc">Placeholder for docs/screenshots/edit-vertices.svg: replace with a screenshot of the Edit Vertices tool.</desc>
+  <rect width="1280" height="720" fill="#f1f5f9"/>
+  <rect x="32" y="32" width="1216" height="656" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="12 10"/>
+  <g opacity="0.45" stroke="#e2e8f0" stroke-width="1">
+    <path d="M32 212h1216M32 392h1216M32 572h1216M340 32v656M660 32v656M980 32v656"/>
+  </g>
+  <g transform="translate(640 300)" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif">
+    <rect x="-46" y="-112" width="92" height="68" rx="12" fill="none" stroke="#94a3b8" stroke-width="4"/>
+    <circle cx="-16" cy="-84" r="8" fill="#94a3b8"/>
+    <path d="M-36 -58l24 -22 18 16 14 -12 16 18" fill="none" stroke="#94a3b8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text y="12" font-size="34" font-weight="600" fill="#334155">Screenshot placeholder — replace with your screenshot</text>
+    <text y="58" font-size="22" fill="#64748b">Edit Vertices · docs/screenshots/edit-vertices.svg</text>
+    <text y="104" font-size="20" fill="#64748b">Dragging vertices, adding midpoints, and editing object geometry.</text>
+  </g>
+  <g transform="translate(56 648)" font-family="'Segoe UI', Arial, sans-serif" font-size="16" fill="#94a3b8">
+    <text x="0" y="0">GIS Editor — screenshot placeholder (1280 × 720)</text>
+  </g>
+</svg>
