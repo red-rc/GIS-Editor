@@ -6,6 +6,8 @@ boundaries, fill enclosed areas, style features, and save or export your work as
 GeoJSON—all in a small Vanilla TypeScript app built with Tauri v2 and MapLibre
 GL JS.
 
+IMPORTANT: this product has been generated entirely by AI.
+
 [Live demo](https://gis-editor-xlt.pages.dev/) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [License](LICENSE)
 
 > **Live demo:** <https://gis-editor-xlt.pages.dev/> — the browser build hosted on
