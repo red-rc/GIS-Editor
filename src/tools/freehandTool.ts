@@ -32,6 +32,7 @@ export function createFreehandTool(): Tool {
   let continuationBaseCount = 0;
   let startMarkerState: StartMarkerState = 'none';
   let hoverAnchorKey: string | null = null;
+  let lastCursorScreen: ScreenPoint | null = null;
   let restoreDragPan = false;
   let restoreDoubleClickZoom = false;
   let activeContext: ToolContext | null = null;
@@ -108,13 +109,21 @@ export function createFreehandTool(): Tool {
     }
   };
 
+  /** Reset the stroke state and immediately re-evaluate the idle anchor highlight at the cursor. */
+  const resetStrokeAndRefreshAnchor = (context: ToolContext, cursor: ScreenPoint | null): void => {
+    resetStroke(context);
+    if (cursor) updateIdleAnchorHover(context, cursor);
+  };
+
   const finishStroke = (context: ToolContext, releasePoint: ScreenPoint | null): void => {
     if (!drawing) return;
     drawing = false;
+    const cursorForHover = releasePoint ?? lastCursorScreen;
+    lastCursorScreen = cursorForHover;
 
     // No new points were added after starting on an existing vertex: discard silently.
     if (points.length <= continuationBaseCount) {
-      resetStroke(context);
+      resetStrokeAndRefreshAnchor(context, cursorForHover);
       return;
     }
 
@@ -141,7 +150,7 @@ export function createFreehandTool(): Tool {
         const id = draftId ?? allocateFeatureId(context.store);
         context.store.addFeatures([createStyledFeature(id, geometry)]);
       }
-      resetStroke(context);
+      resetStrokeAndRefreshAnchor(context, cursorForHover);
       return;
     }
 
@@ -155,7 +164,7 @@ export function createFreehandTool(): Tool {
         );
         context.store.setFeatures(next);
       }
-      resetStroke(context);
+      resetStrokeAndRefreshAnchor(context, cursorForHover);
       return;
     }
 
@@ -166,7 +175,7 @@ export function createFreehandTool(): Tool {
       // Tiny/accidental click: discard the stroke instead of saving an invalid feature.
       context.notify('Freehand stroke was too short to save.', 'info');
     }
-    resetStroke(context);
+    resetStrokeAndRefreshAnchor(context, cursorForHover);
   };
 
   const handleWindowMouseUp = (event: MouseEvent): void => {
@@ -197,6 +206,7 @@ export function createFreehandTool(): Tool {
       continuationBaseCount = 0;
       startMarkerState = 'none';
       hoverAnchorKey = null;
+      lastCursorScreen = null;
       context.overlay.setActiveFeature(null);
       context.overlay.setCursorOverlay([]);
       setMapCursor(context.map, 'crosshair');
@@ -211,6 +221,7 @@ export function createFreehandTool(): Tool {
     onDeactivate(context) {
       window.removeEventListener('mouseup', handleWindowMouseUp);
       activeContext = null;
+      lastCursorScreen = null;
       resetStroke(context);
       if (restoreDragPan) {
         context.map.dragPan.enable();
@@ -227,6 +238,7 @@ export function createFreehandTool(): Tool {
       if (event.originalEvent.button !== 0) return;
       if (drawing) finishStroke(context, null);
       const cursor = screenPointOf(event);
+      lastCursorScreen = cursor;
       points = [];
       draftId = null;
       continuationSourceId = null;
@@ -266,16 +278,17 @@ export function createFreehandTool(): Tool {
     },
 
     onMouseMove(event, context) {
+      const cursor = screenPointOf(event);
+      lastCursorScreen = cursor;
       if (!drawing) {
-        updateIdleAnchorHover(context, screenPointOf(event));
+        updateIdleAnchorHover(context, cursor);
         return;
       }
       if ((event.originalEvent.buttons & 1) === 0) {
         // Left button was already released (outside the canvas), so finish gracefully.
-        finishStroke(context, screenPointOf(event));
+        finishStroke(context, cursor);
         return;
       }
-      const cursor = screenPointOf(event);
       const last = points[points.length - 1];
       if (!last) return;
       if (distancePx(cursor, projectPoint(context.map, last)) >= MIN_STEP_PX) {
@@ -292,7 +305,7 @@ export function createFreehandTool(): Tool {
 
     cancelInProgress(context) {
       if (!drawing && points.length === 0) return false;
-      resetStroke(context);
+      resetStrokeAndRefreshAnchor(context, lastCursorScreen);
       return true;
     },
   };

@@ -458,6 +458,19 @@ function performRedo(): void {
   mapStore.redo();
 }
 
+/** Delete the selected feature(s) as one undoable commit; returns true when something was removed. */
+function deleteSelectedFeatures(): boolean {
+  const state = mapStore.getState();
+  const ids = new Set<string>();
+  if (state.selectedFeatureId !== null) ids.add(state.selectedFeatureId);
+  for (const id of state.selectedFeatureIds) ids.add(id);
+  if (ids.size === 0) return false;
+  const remaining = state.features.filter((feature) => !ids.has(feature.properties.id));
+  if (remaining.length === state.features.length) return false;
+  mapStore.setFeatures(remaining);
+  return true;
+}
+
 function findAvailableToolByShortcut(key: string): ToolDefinition | undefined {
   return toolCatalog.find(
     (definition) =>
@@ -526,6 +539,19 @@ document.addEventListener('keydown', (event) => {
   // Enter/Escape/Backspace reach only the active tool; preventDefault when it consumes them.
   // Focused buttons/links keep their native keyboard activation instead.
   if (isInteractiveControl(event.target)) return;
+
+  // Delete removes the selected polygon/line feature(s) as one undoable step, for every tool.
+  if (
+    event.key === 'Delete' &&
+    !primaryModifier &&
+    !event.altKey &&
+    !event.repeat &&
+    deleteSelectedFeatures()
+  ) {
+    event.preventDefault();
+    return;
+  }
+
   if (toolManager.handleKeyDown(event)) event.preventDefault();
 });
 

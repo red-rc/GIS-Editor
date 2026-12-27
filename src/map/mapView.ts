@@ -742,9 +742,13 @@ export class MapView implements MapOverlay {
   private refreshMultiSelectionFromStore(): void {
     if (!this.ready) return;
     const state = this.store.getState();
-    if (state.selectedFeatureIds.length <= 1) return;
+    // Zero/one selected feature has no multi-selection overlay; clearing it here also covers
+    // deletions performed while a tool other than Edit is active.
     const ids = new Set(state.selectedFeatureIds);
-    const matched = state.features.filter((feature) => ids.has(feature.properties.id));
+    const matched =
+      state.selectedFeatureIds.length <= 1
+        ? []
+        : state.features.filter((feature) => ids.has(feature.properties.id));
     if (
       matched.length === this.multiSelection.length &&
       matched.every((feature, index) => this.multiSelection[index] === feature)

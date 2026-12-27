@@ -213,6 +213,12 @@ export function createDrawTool(): Tool {
     }
   };
 
+  /** Clear the draft and immediately re-evaluate the idle anchor highlight at the last cursor. */
+  const clearDraftAndRefreshAnchor = (context: ToolContext, cursor: CursorSnapshot | null): void => {
+    clearDraft(context);
+    if (cursor) updateIdleAnchorHover(context, cursor);
+  };
+
   /** Replace the source line with a closed polygon in place (same id/style/order, one commit). */
   const commitClose = (context: ToolContext, cursor: CursorSnapshot): void => {
     const geometry = polygonGeometry(points);
@@ -232,18 +238,21 @@ export function createDrawTool(): Tool {
     clearDraft(context);
     suppressClicksUntil = performance.now() + IGNORE_AFTER_CLOSE_MS;
     suppressClickPoint = cursor.point;
+    // The cursor is often already on a corner of the feature just finished; highlight it now.
+    updateIdleAnchorHover(context, cursor);
   };
 
   const finishLine = (context: ToolContext): void => {
+    const cursor = lastCursor;
     if (points.length === 0) {
       context.notify('A line needs at least 2 vertices.', 'info');
-      clearDraft(context);
+      clearDraftAndRefreshAnchor(context, cursor);
       return;
     }
     // Seeded drafts with zero new vertices (continued line or anchored new draft) are
     // dropped silently: Enter/Esc/double-click must not commit an unchanged geometry.
     if (points.length <= continuationBaseCount) {
-      clearDraft(context);
+      clearDraftAndRefreshAnchor(context, cursor);
       return;
     }
     if (continuationSourceId !== null) {
@@ -256,18 +265,18 @@ export function createDrawTool(): Tool {
         );
         context.store.setFeatures(next);
       }
-      clearDraft(context);
+      clearDraftAndRefreshAnchor(context, cursor);
       return;
     }
     if (points.length < 2) {
       context.notify('A line needs at least 2 vertices.', 'info');
-      clearDraft(context);
+      clearDraftAndRefreshAnchor(context, cursor);
       return;
     }
     const id = draftId ?? allocateFeatureId(context.store);
     const feature = createStyledFeature(id, lineGeometry(points));
     context.store.addFeatures([feature]);
-    clearDraft(context);
+    clearDraftAndRefreshAnchor(context, cursor);
   };
 
   return {
@@ -324,7 +333,21 @@ export function createDrawTool(): Tool {
       if (event.originalEvent.button !== 0) return;
 
       const cursor = { point: screenPointOf(event), lngLat: eventLngLat(event) };
-      if (shouldSuppressClick(cursor.point)) return;
+      if (shouldSuppressClick(cursor.point)) {
+        // Suppression only dedupes a trailing dblclick (handled in onDblClick). A genuine
+        // click on the newly highlighted anchor vertex must start the next draft right away.
+        const anchorReady =
+          points.length === 0 &&
+          findNearestVertexFeature(
+            context.map,
+            context.store.getState().features,
+            cursor.point,
+            SNAP_RADIUS_PX,
+          ) !== null;
+        if (!anchorReady) return;
+        suppressClicksUntil = 0;
+        suppressClickPoint = null;
+      }
       lastCursor = cursor;
 
       if (points.length === 0) {
@@ -378,7 +401,9 @@ export function createDrawTool(): Tool {
 
     onDblClick(event, context) {
       if (event.originalEvent.button !== 0) return;
-      if (shouldSuppressClick(screenPointOf(event))) return;
+      const cursor = { point: screenPointOf(event), lngLat: eventLngLat(event) };
+      if (shouldSuppressClick(cursor.point)) return;
+      lastCursor = cursor;
       finishLine(context);
     },
 
@@ -395,7 +420,7 @@ export function createDrawTool(): Tool {
         if (points.length <= continuationBaseCount) return true;
         points.pop();
         if (points.length === 0) {
-          clearDraft(context);
+          clearDraftAndRefreshAnchor(context, lastCursor);
           return true;
         }
         updateActiveFeature(context);
@@ -414,7 +439,7 @@ export function createDrawTool(): Tool {
 
     cancelInProgress(context) {
       if (points.length === 0) return false;
-      clearDraft(context);
+      clearDraftAndRefreshAnchor(context, lastCursor);
       return true;
     },
   };
